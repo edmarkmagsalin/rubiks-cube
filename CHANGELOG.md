@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
+### Added
+
+- Zoom: `zoom`, `minZoom`, `maxZoom`, `zoomable`, `wheelZoom` and `onZoomChange` props. Shift / Ctrl / Cmd + wheel, a trackpad pinch or a two-finger pinch zooms (0.5x to 3x); the plain wheel zooms with `wheelZoom="always"`.
+- Ref handle: `zoomIn`, `zoomOut`, `setZoom`, `getZoom` and `resetView` (zoom 1 and the starting orientation).
+
 ## [0.2.1] - 2026-11-25
 
 ### Changed
