@@ -55,6 +55,11 @@ export function Demo() {
 | `moveDuration` | `number` | `300` | Milliseconds per move. |
 | `sound` | `boolean` | `false` | Play the turn sound when a move finishes (played or dragged). A short recorded sample is embedded in the package (no files to host) and plays through the Web Audio API, so fast turns overlap cleanly. Browsers only allow sound after the first user interaction on the page. |
 | `volume` | `number` | `0.5` | Turn sound volume from 0 to 1. |
+| `zoom` | `number` | `1` | Zoom level, `1` is the default framing. Changing it eases to the new level. |
+| `minZoom` / `maxZoom` | `number` | `0.5` / `3` | Zoom limits. |
+| `zoomable` | `boolean` | `true` | Let wheel and pinch gestures zoom. The ref handle zooms either way. |
+| `wheelZoom` | `'modifier' \| 'always'` | `'modifier'` | `'modifier'`: Shift / Ctrl / Cmd + wheel zooms, so the page keeps scrolling normally. `'always'`: the plain wheel zooms too. |
+| `onZoomChange` | `(zoom) => void` | | The zoom changed from a wheel, a pinch or the ref handle (not for a `zoom` prop change). |
 | `colors` | `Partial<Record<'U'\|'R'\|'F'\|'D'\|'L'\|'B', string>>` | white, red, green, yellow, orange, blue | Sticker color per face. Any CSS color. Missing faces keep the default. |
 | `logo` | `string \| { src; scale?; rotation? } \| null` | none | Logo on the center sticker of the white (U) face. `scale` is the fraction of the sticker (default `0.75`), `rotation` is in degrees, clockwise as seen from the white face. Aspect ratio is kept. |
 | `onMoveStart` | `(move) => void` | | A queued move started turning. |
@@ -75,6 +80,10 @@ export function Demo() {
 | `stop()` | Drop queued moves that have not started. |
 | `setState(state)` | Show a state instantly. Throws if invalid. |
 | `reset()` | Back to solved, instantly. |
+| `zoomIn()` / `zoomOut()` | Zoom by one step (x1.25), kept between `minZoom` and `maxZoom`. |
+| `setZoom(zoom)` | Ease to a zoom level. |
+| `getZoom()` | The zoom level the cube is easing toward. |
+| `resetView()` | Smoothly back to zoom `1` and the starting orientation. Does not change the cube state. |
 | `getState()` | Facelet string after the last finished move. |
 
 ## Move notation
@@ -106,9 +115,11 @@ States are validated: length, letters, color counts, impossible pieces, and solv
 | Drag the background | Rotate the whole cube freely (with inertia) |
 | Drag on the cube | Turn the grabbed layer; releases to the nearest quarter turn |
 | Shift / Ctrl / Cmd + drag | Whole-cube turn locked to one axis (x, y or z) |
-| Two-finger drag (touch) | Whole-cube turn locked to one axis |
+| Two fingers moving together (touch) | Whole-cube turn locked to one axis |
+| Shift / Ctrl / Cmd + wheel, trackpad pinch | Zoom (plain wheel too with `wheelZoom="always"`) |
+| Pinch with two fingers (touch) | Zoom |
 
-Dragging on the cube is ignored while moves are playing.
+Dragging on the cube is ignored while moves are playing. A two-finger gesture counts as a zoom when the fingers move apart or together first, and as a whole-cube turn when they move the same way. Desktop Safari does not report trackpad pinch as a wheel event, so use Shift / Cmd + wheel there.
 
 ## Browser support
 

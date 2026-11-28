@@ -5,6 +5,8 @@ import { createCube, type CubeObject } from './core/cubies';
 import { createLights, frameCamera } from './core/stage';
 import { DragControls } from './core/dragControls';
 import { CubeInteraction } from './core/cubeInteraction';
+import { ZoomControls } from './core/zoomControls';
+import type { WheelZoomMode } from './core/zoom';
 import { watchPixelRatio } from './core/dpr';
 import { TurnAnimator, type MoveSource } from './core/turnAnimator';
 import { formatMoves, parseMoves, type Move } from './core/moves';
@@ -54,6 +56,21 @@ export interface RubiksCubeProps {
   autoPlay?: boolean;
   /** Milliseconds per move. Default 300. */
   moveDuration?: number;
+  /** Zoom level, 1 = the default framing. Changing it eases to the new level. */
+  zoom?: number;
+  /** Lowest zoom. Default 0.5. */
+  minZoom?: number;
+  /** Highest zoom. Default 3. */
+  maxZoom?: number;
+  /** Let wheel and pinch gestures zoom. Default true. The ref handle zooms either way. */
+  zoomable?: boolean;
+  /**
+   * `'modifier'` (default): Shift / Ctrl / Cmd + wheel zooms, and a trackpad pinch too,
+   * so the page keeps scrolling normally. `'always'`: the plain wheel zooms as well.
+   */
+  wheelZoom?: WheelZoomMode;
+  /** The zoom changed from a wheel, a pinch or the ref handle (not for a `zoom` prop change). */
+  onZoomChange?: (zoom: number) => void;
   /** Play the turn sound when a move finishes (played or dragged). Default false (opt-in). */
   sound?: boolean;
   /** Turn sound volume from 0 to 1. Default 0.5. */
@@ -92,6 +109,15 @@ export interface RubiksCubeHandle {
   setState: (state: string) => void;
   /** Back to solved, instantly. */
   reset: () => void;
+  /** Zoom in / out by one step (x1.25). */
+  zoomIn: () => void;
+  zoomOut: () => void;
+  /** Ease to this zoom level (kept between minZoom and maxZoom). */
+  setZoom: (zoom: number) => void;
+  /** The zoom level the cube is easing toward. */
+  getZoom: () => number;
+  /** Back to zoom 1 and the starting orientation, with a smooth motion. Does not change the cube state. */
+  resetView: () => void;
   /** Facelet string after the last finished move. */
   getState: () => string;
 }
@@ -109,6 +135,12 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
     moves,
     autoPlay = true,
     moveDuration = 300,
+    zoom,
+    minZoom,
+    maxZoom,
+    zoomable = true,
+    wheelZoom = 'modifier',
+    onZoomChange,
     sound = false,
     volume = 0.5,
     onBackendReady,
@@ -126,10 +158,12 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
   const animatorRef = useRef<TurnAnimator | null>(null);
   const stateRef = useRef(SOLVED_STATE);
   const soundRef = useRef<TurnSound | null>(null);
+  const zoomRef = useRef<ZoomControls | null>(null);
+  const freeRef = useRef<DragControls | null>(null);
 
   // Latest props for use inside long-lived callbacks.
-  const live = useRef({ colors, logo, state, moves, moveDuration, sound, volume, onBackendReady, onMoveStart, onMoveEnd, onSequenceEnd, onStateChange, onError });
-  live.current = { colors, logo, state, moves, moveDuration, sound, volume, onBackendReady, onMoveStart, onMoveEnd, onSequenceEnd, onStateChange, onError };
+  const live = useRef({ colors, logo, state, moves, moveDuration, zoom, minZoom, maxZoom, zoomable, wheelZoom, onZoomChange, sound, volume, onBackendReady, onMoveStart, onMoveEnd, onSequenceEnd, onStateChange, onError });
+  live.current = { colors, logo, state, moves, moveDuration, zoom, minZoom, maxZoom, zoomable, wheelZoom, onZoomChange, sound, volume, onBackendReady, onMoveStart, onMoveEnd, onSequenceEnd, onStateChange, onError };
 
   const report = (err: unknown) => {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -171,6 +205,14 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
       stop: () => animatorRef.current?.clearQueue(),
       setState: (value) => setStateNow(value),
       reset: () => setStateNow(SOLVED_STATE),
+      zoomIn: () => zoomRef.current?.step(1),
+      zoomOut: () => zoomRef.current?.step(-1),
+      setZoom: (value) => zoomRef.current?.set(value),
+      getZoom: () => zoomRef.current?.value ?? 1,
+      resetView: () => {
+        zoomRef.current?.set(1);
+        freeRef.current?.reset();
+      },
       getState: () => stateRef.current,
     }),
     [],
@@ -223,8 +265,18 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
       }
     }
 
+    const zoomControls = new ZoomControls(camera);
+    zoomRef.current = zoomControls;
+    zoomControls.onChange = (value) => live.current.onZoomChange?.(value);
+    zoomControls.setRange(live.current.minZoom, live.current.maxZoom);
+    if (live.current.zoom !== undefined) zoomControls.set(live.current.zoom, { immediate: true, silent: true });
+
     const free = new DragControls(cube.group, camera, canvas);
-    const interaction = new CubeInteraction(cube, animator, camera, canvas, free);
+    freeRef.current = free;
+    const interaction = new CubeInteraction(cube, animator, camera, canvas, free, zoomControls, {
+      zoomable: () => live.current.zoomable ?? true,
+      wheelZoom: () => live.current.wheelZoom ?? 'modifier',
+    });
 
     createRenderer(canvas)
       .then(({ renderer: r, backend }) => {
@@ -258,6 +310,7 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
           const dt = Math.min((now - last) / 1000, 0.1);
           last = now;
           free.update(dt);
+          zoomControls.update(dt);
           animator.update(dt * 1000);
           renderer!.render(scene, camera);
         });
@@ -275,6 +328,8 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
       turnSound.dispose();
       soundRef.current = null;
       animatorRef.current = null;
+      zoomRef.current = null;
+      freeRef.current = null;
       cubeRef.current = null;
       if (renderer) {
         renderer.setAnimationLoop(null);
@@ -289,6 +344,14 @@ export const RubiksCube = forwardRef<RubiksCubeHandle, RubiksCubeProps>(function
   useEffect(() => {
     if (moveDuration !== undefined && animatorRef.current) animatorRef.current.defaultDuration = moveDuration;
   }, [moveDuration]);
+
+  // `minZoom` / `maxZoom` / `zoom` props changed.
+  useEffect(() => {
+    zoomRef.current?.setRange(minZoom, maxZoom);
+  }, [minZoom, maxZoom]);
+  useEffect(() => {
+    if (zoom !== undefined) zoomRef.current?.set(zoom, { silent: true });
+  }, [zoom]);
 
   // `sound` switched on: decode the sample ahead of the first turn.
   useEffect(() => {

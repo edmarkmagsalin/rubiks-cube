@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu';
 import type { CubeObject } from './cubies';
 import type { DragControls } from './dragControls';
 import type { TurnAnimator } from './turnAnimator';
+import type { ZoomControls } from './zoomControls';
+import { classifyTwoFinger, type WheelZoomMode } from './zoom';
 
 interface Pt {
   x: number;
@@ -24,7 +26,13 @@ interface TurnSetup {
   radius: number; // distance of the grabbed point from the axis
 }
 
-type Mode = 'idle' | 'free' | 'pending' | 'turn' | 'ignored';
+/** Live settings read on every event, so prop changes apply without re-creating the controls. */
+export interface InteractionOptions {
+  zoomable: () => boolean;
+  wheelZoom: () => WheelZoomMode;
+}
+
+type Mode = 'idle' | 'free' | 'pending' | 'turn' | 'zoom' | 'ignored';
 
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const isModifier = (e: PointerEvent): boolean => e.shiftKey || e.ctrlKey || e.metaKey;
@@ -33,7 +41,8 @@ const isModifier = (e: PointerEvent): boolean => e.shiftKey || e.ctrlKey || e.me
  * Owns all pointer input on the canvas:
  * - drag on the background            -> free 360 rotation (DragControls, with inertia)
  * - drag on the cube                  -> turns the grabbed layer, following the finger
- * - Shift/Ctrl/Cmd + drag, or two fingers -> whole-cube turn locked to one axis (x, y or z)
+ * - Shift/Ctrl/Cmd + drag, or two fingers moving together -> whole-cube turn locked to one axis (x, y or z)
+ * - Shift/Ctrl/Cmd + wheel (or a trackpad pinch), or two fingers spreading -> zoom
  * Released turns settle to the nearest quarter turn.
  */
 export class CubeInteraction {
@@ -42,6 +51,8 @@ export class CubeInteraction {
   private start: Pt = { x: 0, y: 0 };
   private hit: Hit | null = null;
   private wholeCube = false;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
 
   private turn: TurnSetup | null = null;
   private origin: Pt = { x: 0, y: 0 };
@@ -57,6 +68,8 @@ export class CubeInteraction {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly element: HTMLElement;
   private readonly free: DragControls;
+  private readonly zoom: ZoomControls;
+  private readonly options: InteractionOptions;
 
   constructor(
     cube: CubeObject,
@@ -64,12 +77,16 @@ export class CubeInteraction {
     camera: THREE.PerspectiveCamera,
     element: HTMLElement,
     free: DragControls,
+    zoom: ZoomControls,
+    options: InteractionOptions,
   ) {
     this.cube = cube;
     this.animator = animator;
     this.camera = camera;
     this.element = element;
     this.free = free;
+    this.zoom = zoom;
+    this.options = options;
     this.meshes = cube.cubies.map((c) => c.mesh);
     element.style.touchAction = 'none'; // we handle swipes ourselves
     element.style.cursor = 'grab';
@@ -78,6 +95,7 @@ export class CubeInteraction {
     element.addEventListener('pointerup', this.onUp);
     element.addEventListener('pointercancel', this.onCancel);
     element.addEventListener('contextmenu', this.onContextMenu); // Ctrl+click on macOS
+    element.addEventListener('wheel', this.onWheel, { passive: false }); // passive: false so zoom can stop the page from scrolling
   }
 
   dispose(): void {
@@ -87,6 +105,7 @@ export class CubeInteraction {
     el.removeEventListener('pointerup', this.onUp);
     el.removeEventListener('pointercancel', this.onCancel);
     el.removeEventListener('contextmenu', this.onContextMenu);
+    el.removeEventListener('wheel', this.onWheel);
     el.style.cursor = '';
     el.style.touchAction = '';
   }
@@ -94,6 +113,14 @@ export class CubeInteraction {
   // ---- pointer events -----------------------------------------------------
 
   private onContextMenu = (e: Event): void => e.preventDefault();
+
+  private onWheel = (e: WheelEvent): void => {
+    if (!this.options.zoomable()) return;
+    const modifier = e.shiftKey || e.ctrlKey || e.metaKey; // trackpad pinch arrives as Ctrl + wheel
+    if (!modifier && this.options.wheelZoom() !== 'always') return; // let the page scroll
+    e.preventDefault();
+    this.zoom.byWheel(e);
+  };
 
   private onDown = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -126,6 +153,7 @@ export class CubeInteraction {
       if (this.mode === 'free') this.free.end(e.timeStamp, false);
       const c = this.centroid();
       this.start = c;
+      this.pinchStartDist = this.distance();
       this.hit = this.pick(c);
       this.wholeCube = true;
       this.mode = 'pending';
@@ -143,7 +171,16 @@ export class CubeInteraction {
       this.free.move(cur.x, cur.y, e.timeStamp);
     } else if (this.mode === 'pending') {
       const threshold = e.pointerType === 'mouse' ? 5 : 8;
-      if (Math.hypot(cur.x - this.start.x, cur.y - this.start.y) >= threshold) this.beginTurn(cur, e);
+      if (this.pointers.size === 2) {
+        // Two fingers: spreading them zooms, moving them together turns the whole cube.
+        const verdict = classifyTwoFinger(this.pinchStartDist, this.start, this.distance(), cur, threshold);
+        if (verdict === 'zoom') this.beginPinch();
+        else if (verdict === 'turn') this.beginTurn(cur, e);
+      } else if (Math.hypot(cur.x - this.start.x, cur.y - this.start.y) >= threshold) {
+        this.beginTurn(cur, e);
+      }
+    } else if (this.mode === 'zoom') {
+      this.zoom.byPinch(this.pinchStartZoom, this.pinchStartDist, this.distance());
     } else if (this.mode === 'turn') {
       this.updateTurn(cur, e.timeStamp);
     }
@@ -197,6 +234,15 @@ export class CubeInteraction {
     this.angVel = 0;
     this.lastT = e.timeStamp;
     this.mode = 'turn';
+  }
+
+  private beginPinch(): void {
+    if (!this.options.zoomable()) {
+      this.mode = 'ignored';
+      return;
+    }
+    this.pinchStartZoom = this.zoom.value;
+    this.mode = 'zoom';
   }
 
   private updateTurn(cur: Pt, t: number): void {
@@ -296,6 +342,12 @@ export class CubeInteraction {
   private toLocal(e: PointerEvent): Pt {
     const rect = this.element.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  /** Distance between the first two pointers. */
+  private distance(): number {
+    const [a, b] = [...this.pointers.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
   }
 
   private centroid(): Pt {

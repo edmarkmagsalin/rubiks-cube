@@ -15,3 +15,5 @@ export { isWebGPUAvailable } from './core/webgpu';
 export type { BackendKind } from './core/webgpu';
 
 export type { MoveSource } from './core/turnAnimator';
+
+export type { WheelZoomMode } from './core/zoom';

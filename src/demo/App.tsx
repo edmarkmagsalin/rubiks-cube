@@ -4,9 +4,12 @@ import {
   Copy,
   Cpu,
   Cube,
+  Eye,
   Hand,
   Image as ImageIcon,
   Info,
+  MagnifyingGlassMinus,
+  MagnifyingGlassPlus,
   Palette,
   Pause,
   Play,
@@ -52,6 +55,8 @@ export function App() {
   const [logoRotation, setLogoRotation] = useState(0);
   const [soundOn, setSoundOn] = useState(false);
   const [volume, setVolume] = useState(0.5);
+  const [zoom, setZoom] = useState(1);
+  const [wheelAlways, setWheelAlways] = useState(false);
 
   // Props demo: open the page with ?state=<54 letters>&moves=R U R' U' to render a state / play moves on load.
   const initial = useMemo(() => {
@@ -214,6 +219,25 @@ export function App() {
         </div>
       </ControlSection>
 
+      <ControlSection title="View" icon={<Eye size={14} />}>
+        <SliderField label="Zoom" value={zoom} min={0.5} max={3} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={setZoom} />
+        <div className="flex gap-1.5">
+          <Button variant="outline" size="icon" className="size-8" title="Zoom out" aria-label="Zoom out" onClick={() => cubeRef.current?.zoomOut()}>
+            <MagnifyingGlassMinus size={14} />
+          </Button>
+          <Button variant="outline" size="icon" className="size-8" title="Zoom in" aria-label="Zoom in" onClick={() => cubeRef.current?.zoomIn()}>
+            <MagnifyingGlassPlus size={14} />
+          </Button>
+          <Button variant="outline" size="sm" className="h-8 flex-1 gap-1.5 text-xs" onClick={() => cubeRef.current?.resetView()}>
+            <ArrowCounterClockwise size={14} /> Reset view
+          </Button>
+        </div>
+        <SwitchField label="Plain wheel zooms" checked={wheelAlways} onChange={setWheelAlways} />
+        <p className="text-xs text-muted-foreground">
+          Otherwise Shift / Ctrl / Cmd + wheel zooms. Pinch with two fingers on a touch screen.
+        </p>
+      </ControlSection>
+
       <ControlSection title="Playback" icon={<SpeakerHigh size={14} />}>
         <SliderField label="Speed" value={duration} min={80} max={1000} step={10} format={(v) => `${v} ms`} onChange={setDuration} />
         <SwitchField label="Sound" checked={soundOn} onChange={setSoundOn} />
@@ -249,6 +273,9 @@ export function App() {
         state={initial.state}
         moves={initial.moves}
         moveDuration={duration}
+        zoom={zoom}
+        wheelZoom={wheelAlways ? 'always' : 'modifier'}
+        onZoomChange={setZoom}
         sound={soundOn}
         volume={volume}
         onBackendReady={setBackend}

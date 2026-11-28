@@ -32,6 +32,9 @@ export class DragControls {
   private readonly vAxis = new THREE.Vector3();
   private readonly vStep = new THREE.Vector3();
   private readonly quat = new THREE.Quaternion();
+  private readonly identity = new THREE.Quaternion();
+  private resetFrom: THREE.Quaternion | null = null;
+  private resetTime = 0;
 
   constructor(
     target: THREE.Object3D,
@@ -52,6 +55,7 @@ export class DragControls {
 
   begin(x: number, y: number, t: number): void {
     this.dragging = true;
+    this.resetFrom = null; // grabbing the cube cancels a running reset
     this.lastX = x;
     this.lastY = y;
     this.lastT = t;
@@ -87,9 +91,24 @@ export class DragControls {
     if (!inertia || t - this.lastT > 80) this.velocity.set(0, 0, 0);
   }
 
+  /** Ease the cube back to its starting orientation. */
+  reset(): void {
+    this.velocity.set(0, 0, 0);
+    this.resetFrom = this.target.quaternion.clone();
+    this.resetTime = 0;
+  }
+
   /** Call once per frame with the elapsed time in seconds. */
   update(dt: number): void {
     if (this.dragging) return;
+    if (this.resetFrom) {
+      this.resetTime += dt / 0.45;
+      const t = Math.min(this.resetTime, 1);
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      this.target.quaternion.copy(this.resetFrom).slerp(this.identity, eased);
+      if (t >= 1) this.resetFrom = null;
+      return;
+    }
     const speed = this.velocity.length();
     if (speed < 0.02) {
       this.velocity.set(0, 0, 0);
